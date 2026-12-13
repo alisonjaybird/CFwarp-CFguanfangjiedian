@@ -6,7 +6,8 @@ Worker 不碰 Proton 登录（那会触发风控），只消费这段文本。
 
 用法: PROTON_USER=x PROTON_PASS=y python3 gen_proton.py <输出目录>
 """
-import asyncio, base64, hashlib, json, os, sys, time
+import asyncio, base64, hashlib, json, os, platform, re, sys, time
+from urllib.request import urlopen
 from proton.session import Session
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
@@ -27,13 +28,28 @@ def ed25519_to_wg(raw_sk: bytes) -> str:
     return base64.b64encode(bytes(h)).decode()
 
 
+def proton_api_core_version() -> str:
+    """Read Proton's currently supported Linux VPN API client version."""
+    url = "https://raw.githubusercontent.com/ProtonVPN/python-proton-vpn-api-core/stable/versions.yml"
+    with urlopen(url, timeout=15) as response:
+        manifest = response.read(4096).decode("utf-8")
+    match = re.search(r"(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\s*$", manifest)
+    if not match:
+        raise RuntimeError("Could not read Proton VPN API core version from stable manifest")
+    return match.group(1)
+
+
 async def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else "dist"
-    # Proton rejects app versions that have fallen out of its supported range.
-    # Keep both headers aligned with the latest official Linux client release.
-    app_version = "linux-vpn@4.21.0"
-    user_agent = "ProtonVPN/4.21.0 (Linux; Ubuntu/24.04)"
-    
+    # Match the official Linux CLI AppVersion format and current API core version.
+    api_version = proton_api_core_version()
+    os_release = platform.freedesktop_os_release()
+    distro = f"{os_release.get('ID', 'linux')}/{os_release.get('VERSION_ID', '')}"
+    architecture = re.sub(r"[^0-9A-Za-z-]", "", platform.machine().replace("_", "-"))
+    app_version = f"linux-vpn-cli@{api_version}+{architecture}"
+    user_agent = f"ProtonVPN/{api_version} (Linux; {distro})"
+    print(f"Proton VPN API core {api_version}; client linux-vpn-cli; architecture {architecture}")
+
     s = Session(appversion=app_version, user_agent=user_agent)
 
 
